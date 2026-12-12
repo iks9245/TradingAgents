@@ -19,6 +19,11 @@ from .errors import (
 )
 from .fred import get_macro_data as get_fred_macro_data
 from .polymarket import get_prediction_markets as get_polymarket_prediction_markets
+from .sec_edgar import (
+    get_balance_sheet as get_sec_edgar_balance_sheet,
+    get_cashflow as get_sec_edgar_cashflow,
+    get_income_statement as get_sec_edgar_income_statement,
+)
 from .y_finance import (
     get_balance_sheet as get_yfinance_balance_sheet,
     get_cashflow as get_yfinance_cashflow,
@@ -82,6 +87,7 @@ VENDOR_LIST = [
     "fred",
     "polymarket",
     "alpha_vantage",
+    "sec_edgar",
 ]
 
 # Optional enrichment categories. These add macro/event context to the news
@@ -104,6 +110,8 @@ VENDOR_METHODS = {
         "yfinance": get_stock_stats_indicators_window,
     },
     # fundamental_data
+    # Filings lack market cap, P/E and beta. Use "sec_edgar,yfinance" to
+    # get filed statements and keep yfinance available for those metrics.
     "get_fundamentals": {
         "alpha_vantage": get_alpha_vantage_fundamentals,
         "yfinance": get_yfinance_fundamentals,
@@ -111,14 +119,17 @@ VENDOR_METHODS = {
     "get_balance_sheet": {
         "alpha_vantage": get_alpha_vantage_balance_sheet,
         "yfinance": get_yfinance_balance_sheet,
+        "sec_edgar": get_sec_edgar_balance_sheet,
     },
     "get_cashflow": {
         "alpha_vantage": get_alpha_vantage_cashflow,
         "yfinance": get_yfinance_cashflow,
+        "sec_edgar": get_sec_edgar_cashflow,
     },
     "get_income_statement": {
         "alpha_vantage": get_alpha_vantage_income_statement,
         "yfinance": get_yfinance_income_statement,
+        "sec_edgar": get_sec_edgar_income_statement,
     },
     # news_data
     "get_news": {

@@ -162,6 +162,19 @@ def _verified_figures(final_state: dict) -> dict:
         return {}
 
 
+def _verified_series(final_state: dict) -> dict:
+    """Read the run's cash-flow series independently of the other lint inputs."""
+    try:
+        from tradingagents.agents.utils.verified_evidence import (
+            verified_series_from_state,
+        )
+
+        return verified_series_from_state(final_state)
+    except Exception as exc:  # noqa: BLE001 — the lint still runs without these
+        logger.debug("Linting without verified cash-flow series: %s", exc)
+        return {}
+
+
 def _write_index(run_dir: Path) -> Path | None:
     """Refresh the run index in ``run_dir``'s parent, if that is what it is.
 
@@ -306,7 +319,11 @@ def _write_markdown_tree(final_state: dict, ticker: str, save_path) -> Path:
     try:
         from tradingagents.report_lint import lint_report, render_warning_block
 
-        findings = lint_report(body, verified=_verified_figures(final_state))
+        findings = lint_report(
+            body,
+            verified=_verified_figures(final_state),
+            verified_series=_verified_series(final_state),
+        )
         warning_block = render_warning_block(findings)
         if findings:
             (save_path / "numeric_warnings.md").write_text(warning_block, encoding="utf-8")

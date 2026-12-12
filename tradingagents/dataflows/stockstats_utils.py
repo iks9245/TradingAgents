@@ -10,6 +10,7 @@ from stockstats import wrap
 from yfinance.exceptions import YFRateLimitError
 
 from .config import get_config
+from .point_in_time import is_historical, is_published, is_us_listed
 from .session_status import session_settled_at
 from .symbol_utils import NoMarketDataError, normalize_symbol
 from .utils import safe_ticker_component
@@ -246,17 +247,42 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     return data
 
 
-def filter_financials_by_date(data: pd.DataFrame, curr_date: str) -> pd.DataFrame:
-    """Drop financial statement columns (fiscal period timestamps) after curr_date.
+def fiscal_year_end_months(annual_statement: pd.DataFrame) -> set[int]:
+    """Read the fiscal year-end months even when a report is still unpublished."""
+    if annual_statement.empty:
+        return set()
+    return set(pd.to_datetime(annual_statement.columns, errors="coerce").dropna().month)
 
-    yfinance financial statements use fiscal period end dates as columns.
-    Columns after curr_date represent future data and are removed to
-    prevent look-ahead bias.
+
+def filter_financials_by_date(
+    data: pd.DataFrame,
+    curr_date: str | None,
+    *,
+    symbol: str,
+    annual: bool,
+    fiscal_year_end_months: set[int],
+) -> pd.DataFrame:
+    """Apply the publication cutoff to historical statement periods.
+
+    Retained columns still carry the vendor's current values, including later
+    restatements that Yahoo and Alpha Vantage statement payloads do not reveal.
     """
     if not curr_date or data.empty:
         return data
-    cutoff = pd.Timestamp(curr_date)
-    mask = pd.to_datetime(data.columns, errors="coerce") <= cutoff
+    periods = pd.to_datetime(data.columns, errors="coerce")
+    if not is_historical(curr_date):
+        return data.loc[:, periods <= pd.Timestamp(curr_date)]
+
+    us_listed = is_us_listed(symbol)
+    # Q4 comes with the annual report. Without fiscal year-end metadata, any
+    # quarter could be Q4, so apply the later cutoff to each one.
+    mask = [
+        not pd.isna(period) and is_published(
+            period.date(), curr_date, us_listed=us_listed,
+            annual=annual or not fiscal_year_end_months or period.month in fiscal_year_end_months,
+        )
+        for period in periods
+    ]
     return data.loc[:, mask]
 
 

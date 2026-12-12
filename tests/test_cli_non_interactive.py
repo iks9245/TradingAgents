@@ -48,6 +48,7 @@ class _FakeTradingAgentsGraph:
             f"market block for {ticker}",
             f"fundamentals block for {ticker}",
             {"debt_to_equity": 0.0601},
+            {"ocf": [{"period": "2026-03-31", "basis": "quarter", "value": 1.1e9}]},
         )
 
     def create_initial_state(
@@ -60,6 +61,7 @@ class _FakeTradingAgentsGraph:
         verified_market_block=None,
         verified_fundamentals_block=None,
         verified_fundamentals_figures=None,
+        verified_fundamentals_series=None,
     ):
         self.ticker = ticker
         self.analysis_date = analysis_date
@@ -68,6 +70,7 @@ class _FakeTradingAgentsGraph:
         # here rather than in a report nobody reads.
         self.verified_blocks = (verified_market_block, verified_fundamentals_block)
         self.verified_figures = verified_fundamentals_figures
+        self.verified_series = verified_fundamentals_series
         return {}
 
     def get_graph_args(self, **kwargs):
@@ -332,6 +335,9 @@ def test_a_scripted_run_still_hands_the_debate_its_verified_evidence(
         "market block for INTC",
         "fundamentals block for INTC",
     )
+    assert graph.verified_series == {
+        "ocf": [{"period": "2026-03-31", "basis": "quarter", "value": 1.1e9}]
+    }
 
 
 def test_default_save_path_is_indexable(non_interactive_cli, tmp_path):

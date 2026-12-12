@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from math import isfinite
 from typing import Any
 
 from tradingagents.dataflows.fundamentals_validator import (
@@ -44,6 +45,7 @@ from tradingagents.dataflows.market_data_validator import (
     parse_trade_reference_block,
     render_trade_reference_block,
 )
+from tradingagents.report_lint import SeriesPoint
 
 # Kept separate from the block itself so the rule is identical for every
 # consumer. The last sentence is the point of the whole mechanism: a debater
@@ -79,13 +81,18 @@ class VerifiedEvidence:
     """What one run resolved once, for every consumer that needs it.
 
     A record rather than a tuple because the figures arrived after the blocks
-    did and the series figures will arrive after them, and widening a tuple
-    breaks every unpacking call site each time it happens.
+    did and the series arrived after the figures, and widening a tuple breaks
+    every unpacking call site each time it happens.
+
+    ``series`` is held in the JSON shape it travels in on the state, because
+    LangGraph checkpoints the state; ``verified_series_from_state`` is where it
+    becomes typed again.
     """
 
-    market: str
-    fundamentals: str
+    market: str = _MARKET_UNAVAILABLE
+    fundamentals: str = FUNDAMENTALS_UNAVAILABLE
     figures: dict[str, float] = field(default_factory=dict)
+    series: dict[str, list[dict]] = field(default_factory=dict)
 
 
 def resolve_verified_evidence(
@@ -105,7 +112,7 @@ def resolve_verified_evidence(
     weaker check that has always worked on the report's own text.
     """
     if not ticker or not trade_date:
-        return VerifiedEvidence(_MARKET_UNAVAILABLE, FUNDAMENTALS_UNAVAILABLE)
+        return VerifiedEvidence()
 
     levels = get_trade_reference_levels(ticker, str(trade_date))
     market_block = render_trade_reference_block(levels, include_proposal_rule=False)
@@ -117,7 +124,15 @@ def resolve_verified_evidence(
         return VerifiedEvidence(market_block, FUNDAMENTALS_UNAVAILABLE)
 
     snapshot = resolve_fundamentals_snapshot(ticker, str(trade_date))
-    return VerifiedEvidence(market_block, snapshot.block, snapshot.facts.verified_figures())
+    return VerifiedEvidence(
+        market_block,
+        snapshot.block,
+        snapshot.facts.verified_figures(),
+        series={
+            metric: [asdict(point) for point in points]
+            for metric, points in snapshot.facts.verified_series().items()
+        },
+    )
 
 
 def get_verified_evidence_block(
@@ -195,6 +210,46 @@ def verified_figures_from_state(state: Mapping[str, Any]) -> dict[str, float]:
             }
         )
     return figures
+
+
+def verified_series_from_state(state: Mapping[str, Any]) -> dict[str, tuple[SeriesPoint, ...]]:
+    """The run's per-period cash-flow amounts, keyed by ``report_lint`` metric.
+
+    Rebuilt from the JSON shape the state carries them in. An entry that is not
+    exactly a period, a known basis, and a finite number is dropped rather than
+    coerced: a point the linter adjudicates against must be one the snapshot
+    actually computed, and a coerced one would put invented authority behind a
+    warning. A metric left with no valid points contributes none, so the linter
+    falls back to the self-consistency check for it.
+    """
+    series: dict[str, tuple[SeriesPoint, ...]] = {}
+    with contextlib.suppress(Exception):
+        payload = state.get("verified_fundamentals_series")
+        if not isinstance(payload, Mapping):
+            return series
+        for metric, entries in payload.items():
+            if not isinstance(metric, str) or not isinstance(entries, (list, tuple)):
+                continue
+            points = []
+            for entry in entries:
+                if not isinstance(entry, Mapping):
+                    continue
+                with contextlib.suppress(OverflowError):
+                    period = entry.get("period")
+                    basis = entry.get("basis")
+                    value = entry.get("value")
+                    if (
+                        isinstance(period, str)
+                        and isinstance(basis, str)
+                        and basis in {"quarter", "annual"}
+                        and isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and isfinite(value)
+                    ):
+                        points.append(SeriesPoint(period, basis, value))
+            if points:
+                series[metric] = tuple(points)
+    return series
 
 
 def _is_present(value: Any) -> bool:

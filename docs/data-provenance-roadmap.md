@@ -4,10 +4,11 @@ Mostly a plan, not a record. [`architecture.md`](architecture.md) describes what
 runs today; this describes three pieces of work, why they are ordered the way
 they are, and — for each — what it can honestly deliver versus what it cannot.
 
-**Stage 1a has since landed.** It is kept here in full rather than deleted,
-because the reasoning behind its boundaries is what the later stages inherit, and
-because what it deliberately left undone is the specification for 1b. Everything
-else below is still unbuilt.
+**Stage 1 has since landed, 1a and 1b both, and so has stage 2's fetch layer.**
+They are kept here in full rather than deleted, because the reasoning behind
+their boundaries is what the later stages inherit, and because each records what
+the plan predicted wrongly. Using the filings to adjudicate the vendor, and all
+of stage 3, are still unbuilt.
 
 The three gates now catch a wrong number in a finished report by comparing the
 report against the run's own market snapshot. The work below extends that
@@ -121,7 +122,7 @@ resolve and cache together, since they were already computed in one pass; and an
 unavailable snapshot contributes no figures rather than zeroed ones, because zero
 is a real leverage reading.
 
-### 1b — Series metrics
+### 1b — Series metrics *(landed)*
 
 `ocf` and `fcf` carry one value per period, which is why `_SERIES_ALIASES` keeps
 them out of the conflict check: five quarters of operating cash flow are five
@@ -134,6 +135,43 @@ the wrong column. With the real per-period values in hand it can say **which**:
 *−2.54B is the Q1 free cash flow, not operating cash flow.* That is the exact
 defect three agents propagated, and naming the wrong column is the difference
 between a warning a reader must investigate and one they can act on.
+
+It does, on the report that shipped it. Linted against INTC's own snapshot, the
+2026-08-06 18:29 run now reads *OCF is stated as -2.54B, but that is the verified
+simplified FCF for the quarter ending 2026-03-31*, with the quarter's real OCF of
+1,096M beside it, and the vaguer cross-label warning it used to get is gone. The
+four other saved INTC runs gained no finding.
+
+What the plan got wrong, for whoever extends this to margins:
+
+**It is identification, not adjudication.** The plan said a metric maps to its
+series, which suggested each reading would be checked against it. It cannot be:
+a prose figure rarely says which period it is, and the linter has no period
+concept to bind one with. What the series supports is a membership test — does
+this amount appear among the verified values of its own label, or of the other
+one? Only the second, with no match under its own label, produces a finding. A
+cash-flow figure that matches nothing verified is **not** flagged, because TTM
+sums, older years and the company-defined FCF are all legitimate and absent from
+the snapshot. So the "wrong but stated consistently" case that 1a catches for
+scalars stays uncaught for series. That is the honest limit, not a gap to close
+with a looser rule.
+
+**The cross-label check had never needed units.** It compared raw numbers, so
+`-2.54` matched `-2.54` whatever followed them. Real amounts need the magnitude
+the writer used — `$7.01B`, `$9,697M`, `70.06亿美元` — and the linter now reads it.
+A figure with no magnitude (an unmarked table cell in millions) is not
+adjudicated at all.
+
+**Sign is load-bearing.** INTC's 2025 Q3 operating cash flow is +2,546M and its
+2026 Q1 free cash flow is −2,540M, 0.24% apart in absolute value. Comparing
+magnitudes would have reported a faithful OCF figure as a mislabelled FCF one on
+real data. Amounts are compared signed.
+
+**Prose reaches cash flow through verbs.** "Operating cash flow surged to $7.01
+billion" is refused by the general binder, correctly. A narrow series-only binder
+accepts a few movement verbs, and a reading bound that way feeds adjudication
+alone, never the self-consistency check whose false-positive budget was set on
+the strict binder.
 
 ### What stage 1 deliberately leaves out
 
@@ -185,11 +223,64 @@ Three existing contracts constrain how it lands:
    the existing vendors, so the one-sided cross-check stays as the fallback and
    is upgraded to two-sided only where a filing is actually available.
 
-This is also the only route to the gap `87634ce` documented and could not close:
-a company-defined free cash flow exists, comes from the filings, is unavailable
-from this vendor, and can carry the opposite sign — Intel's +4,450M simplified
-against −8,419M as the company reports it. Today that gap is disclosed. With
-filings in reach it can be resolved.
+### The fetch layer *(landed)*
+
+`dataflows/sec_edgar.py` serves the three statement tools when `sec_edgar` is in
+the `fundamental_data` chain. It is off by default. `resolve_filed_statement`
+returns the same data as records rather than CSV, for the check below to consume.
+
+Compared with Yahoo across INTC, AMD, AAPL, NVDA and JPM, 306 of 316 overlapping
+figures agree, subtracted quarters included. **All ten that do not are operating
+income**, and the gap is not rounding:
+
+| INTC period | As filed | Vendor |
+|---|---:|---:|
+| 2026 Q2 | 1,796M | 1,966M |
+| 2026 Q1 | **−3,136M** | **+934M** |
+| FY2025 | −2,214M | −23M |
+| FY2024 | −11,678M | −4,708M |
+
+What the plan got wrong, or did not see:
+
+**The company-defined free cash flow is not reachable this way.** This section
+used to say the gap `87634ce` documented — Intel's +4,450M simplified against
+−8,419M as the company reports it — could be resolved with filings in reach. It
+cannot. A non-GAAP measure is not XBRL-tagged: no Intel fact carries that value,
+and no free-cash-flow concept exists among them. It lives in press-release prose,
+and reading it out of there is the kind of guess the gates exist to avoid. The
+gap stays disclosed.
+
+**Most standalone quarters are not filed.** 10-Q cash flows are year-to-date and
+a 10-K gives only the year, so Q2, Q3 and every Q4 are subtractions, printed with
+the spans subtracted. The shorter span must be the value known when the longer
+was filed: Intel restated Q1 2021 cash flow three months before it restated H1,
+and mixing the two vintages gives a Q2 nobody reported. EPS is never subtracted,
+because the share count moves, so Q4 EPS stays blank.
+
+**Filed is not the same as right.** Intel's 2024 Q2 10-Q tags its H1 2023
+comparatives with H1 2022 dates, so the API holds two H1 2022 operating incomes
+and nothing in the data says which is the slip. The filing-date cutoff keeps the
+later one out of runs dated before it; it does not make it correct.
+
+**The other vendors infer the filing date.** Yahoo and Alpha Vantage carry no
+filing date, and Yahoo's separate filing list has gaps (Intel's July 2026 10-Q is
+missing from it), so for historical runs they wait a fixed lag after the period
+end instead. Contract 1 therefore holds exactly for EDGAR and conservatively for
+the others. The rules are in `dataflows/point_in_time.py` and their cost is in
+[`backtesting.md`](backtesting.md). Using filing dates in the snapshot too would
+remove the lag for US issuers.
+
+**Until the check below exists, enabling EDGAR creates a visible disagreement.**
+The verified snapshot is still built from Yahoo, and agents are told the snapshot
+stands when sources conflict. For operating income that rule currently favours the
+weaker source. This is the main reason the default has not changed.
+
+### Adjudicating the vendor
+
+Still to build: the operating-income cross-check compares against the filed value
+wherever one exists, and the snapshot states the filed figure. Match periods with
+a tolerance — Yahoo labels Intel's quarter 2026-06-30 and the filing says
+2026-06-27.
 
 ## Stage 3 — Keep the source text a relayed figure came from
 
@@ -225,9 +316,9 @@ sources are retained and can be tried against real cases, not before.
 | # | Work | Depends on | Size | State |
 |---|---|---|---|---|
 | 1 | `FundamentalFacts`; scalar metrics reach adjudication | — | Medium | **Landed** |
-| 2 | Series interface; cross-label names the wrong column | 1 | Medium | Next |
-| 3 | `dataflows/sec_edgar.py`; look-ahead by filing date; vendor chain | — | Large | |
-| 4 | Two-sided operating-income check; as-filed FCF | 2, 3 | Medium | |
+| 2 | Series interface; cross-label names the wrong column | 1 | Medium | **Landed** |
+| 3 | `dataflows/sec_edgar.py`; look-ahead by filing date; vendor chain | — | Large | **Landed** |
+| 4 | Two-sided operating-income check; filed figures in the snapshot | 2, 3 | Medium | Next |
 | 5 | News source retention and figure traceability | — | Medium | |
 
 1 and 3 are independent — the EDGAR fetch layer does not need the structured

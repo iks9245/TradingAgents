@@ -58,6 +58,9 @@ class AgentState(MessagesState):
     verified_fundamentals_figures: Annotated[
         dict, "Figures behind the fundamentals block, kept for the report linter to adjudicate against"
     ]
+    verified_fundamentals_series: Annotated[
+        dict, "Cash-flow series behind the fundamentals block, for the report linter"
+    ]
 
     sender: Annotated[str, "Agent that sent this message"]
 

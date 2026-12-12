@@ -149,6 +149,8 @@ export OPENROUTER_API_KEY=...      # OpenRouter
 export ALPHA_VANTAGE_API_KEY=...   # Alpha Vantage
 ```
 
+US financial statements can come straight from SEC filings instead of a data vendor: set `SEC_EDGAR_USER_AGENT` to your own name and contact email (the SEC asks automated clients to identify themselves; there is no key), and set `data_vendors["fundamental_data"]` to `"sec_edgar,yfinance"`. Statements are then filtered by filing date and cite the accession number they came from. Keep `yfinance` in the chain: it serves non-US tickers and the overview metrics filings do not contain.
+
 For Azure OpenAI, copy `.env.enterprise.example` to `.env.enterprise` and fill in your credentials.
 
 For AWS Bedrock, install the extra with `pip install ".[bedrock]"`, set `llm_provider: "bedrock"`, configure AWS credentials (environment variables, `~/.aws/credentials`, or an IAM role) and `AWS_DEFAULT_REGION`, and use a Bedrock model ID, e.g. `us.anthropic.claude-opus-4-8-v1:0`.
@@ -324,7 +326,7 @@ TradingAgents is LLM-driven, so two runs of the same ticker and date can differ.
 
 Language model sampling is non-deterministic. Even at a fixed temperature, providers do not guarantee byte-identical output across calls, and reasoning models (the default GPT-5.x family, and any thinking-mode model) vary the most because their internal reasoning is itself sampled.
 
-Live data moves. News, StockTwits, and Reddit return different content as time passes, so a run today sees different inputs than a run last week even for the same historical trade date. Pin the analysis date to hold the price and indicator window fixed, but the social and news sources still reflect "now".
+Live data moves. News, StockTwits, and Reddit return different content as time passes, so two runs of the same recent date can see different inputs. Once the analysis date is more than five days old, sources that only serve "now" (StockTwits, Reddit, Polymarket, and the valuation fields of the company overview) are withheld, and statements appear only after they would have been published. See [`docs/backtesting.md`](docs/backtesting.md).
 
 To reduce variation you can lower the sampling temperature. Set `temperature` in your config (or `TRADINGAGENTS_TEMPERATURE` in `.env`); lower values make models that honor it more repeatable. The current curated models are reasoning-first and largely ignore temperature, so for tighter reproducibility use a non-reasoning model, which you can set explicitly via the Custom model ID option.
 

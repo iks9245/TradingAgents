@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from math import isfinite
 
 
 @dataclass(frozen=True)
@@ -14,6 +15,15 @@ class Finding:
     kind: str
     summary: str
     detail: str
+
+
+@dataclass(frozen=True)
+class SeriesPoint:
+    """A verified statement amount in currency units, with its period and basis."""
+
+    period: str
+    basis: str
+    value: float
 
 
 # Keep this deliberately narrow: report snapshots use ordinary decimal numbers,
@@ -247,6 +257,30 @@ _NON_PRICE_MARKERS = _MULTIPLE_MARKERS | {"%"}
 # fundamentals snapshot itself does: "| Total debt / equity | 6.01% (= 0.0601x)".
 _RATIO_MARKER_SCALE: dict[str, float] = {"%": 100.0, "x": 1.0, "X": 1.0, "倍": 1.0}
 
+_CURRENCY_MAGNITUDES = {
+    "billion": 1e9, "bn": 1e9, "b": 1e9, "十億": 1e9, "十亿": 1e9,
+    "million": 1e6, "mn": 1e6, "mm": 1e6, "m": 1e6, "百萬": 1e6, "百万": 1e6,
+    "thousand": 1e3, "k": 1e3,
+    "億": 1e8, "亿": 1e8,
+    "萬": 1e4, "万": 1e4,
+}
+_CURRENCY_SUFFIX_RE = re.compile(
+    r"[^\S\n]*(?P<unit>(?ai:billion|million|thousand|bn|mn|mm|b|m|k)(?![A-Za-z])"
+    r"|十億|十亿|百萬|百万|億|亿|萬|万)"
+)
+_MARKER_RE = re.compile(r"\s*(%|[xX]|倍)")
+_APPROXIMATION_RE = re.compile(
+    r"約|约|\b(?:about|approximately|approx\.?|around|circa|ca\.)\b|[~≈∼]", re.IGNORECASE
+)
+
+
+def _currency_magnitude(text: str, start: int) -> tuple[float | None, str]:
+    """Read a currency scale and keep the suffix as written, including any space."""
+    match = _CURRENCY_SUFFIX_RE.match(text, start)
+    if match is None:
+        return None, ""
+    return _CURRENCY_MAGNITUDES[match["unit"].lower()], match.group()
+
 
 @dataclass(frozen=True)
 class _MetricValue:
@@ -254,6 +288,9 @@ class _MetricValue:
     display: str
     marker: str | None
     approximate: bool
+    magnitude: float | None = None
+    suffix: str = ""
+    series_only: bool = False
 
 
 # What may legitimately sit between a metric's label and its value: table
@@ -268,6 +305,18 @@ _BIND_QUALIFIER = r"(?:\([A-Za-z0-9 .%/]{1,10}\)|（[^）]{1,10}）)"
 _BIND_WORD = r"(?:of|is|at|was|are|were|to|stands?|currently|now|reads?|為|为|是|達|达|約|约)"
 _BINDER_RE = re.compile(
     rf"^(?:{_BIND_PUNCT}|{_BIND_QUALIFIER}|{_BIND_WORD})*$", re.IGNORECASE
+)
+# A cash-flow figure in prose is often reached through a verb — "operating cash
+# flow surged to $7.01 billion" — which the general binder rightly refuses. The
+# series binder accepts those verbs, but only for adjudication: a reading bound
+# this way is marked ``series_only`` and never joins the self-consistency
+# cross-label check, whose false-positive budget was set on the strict binder.
+# Adjudication can afford the wider net because it only speaks on a positive
+# identification against the snapshot, never on a number matching nothing.
+_SERIES_BINDER_RE = re.compile(
+    rf"^(?:{_BIND_PUNCT}|{_BIND_QUALIFIER}|{_BIND_WORD}"
+    r"|\b(?:surged|rose|fell|jumped|grew|dropped|turned)\s+to\b)*$",
+    re.IGNORECASE,
 )
 # A value never sits this far from its label; beyond it we are reading prose.
 _MAX_BIND_CHARS = 24
@@ -349,16 +398,22 @@ def _metric_values(
                 # the same line as its label, in prose and in table rows alike.
                 # Reading across a newline made "…在50日均线附近\n2. 高波动性…"
                 # contribute the list marker 2 as a 50-day average.
-                nearby = markdown[match.end() : match.end() + 40].split("\n", 1)[0]
-                nearby = _skip_parameter_group(nearby)
+                window = markdown[match.end() : match.end() + 40].split("\n", 1)[0]
+                nearby = _skip_parameter_group(window)
                 number_match = _NUMBER_RE.search(nearby)
                 if number_match is None:
                     continue
                 parsed = _parse_number(number_match.group(1))
                 if parsed is None:
                     continue
-                parsed = _apply_detached_sign(parsed, nearby[: number_match.start()])
-                if not _is_bound_to_label(nearby[: number_match.start()]):
+                prefix = nearby[: number_match.start()]
+                parsed = _apply_detached_sign(parsed, prefix)
+                series_only = not _is_bound_to_label(prefix)
+                if series_only and (
+                    metric not in _SERIES_ALIASES
+                    or len(prefix) > _MAX_BIND_CHARS
+                    or _SERIES_BINDER_RE.fullmatch(prefix) is None
+                ):
                     # The label is mentioned, but this number belongs to another
                     # clause. Reading it as the metric's value is what produced
                     # phantom conflicts on prose-heavy reports.
@@ -373,14 +428,17 @@ def _metric_values(
                     # two metrics' values in one field. Which number belongs to
                     # which is not recoverable positionally, so take neither.
                     continue
-                marker_match = re.match(r"\s*(%|[xX]|倍)", nearby[number_match.end() :])
+                marker_match = _MARKER_RE.match(nearby, number_match.end())
                 marker = marker_match.group(1) if marker_match else None
-                prefix = nearby[: number_match.start()]
-                approximate = bool(
-                    re.search(r"約|约|\b(?:about|approximately|approx\.?|around|circa|ca\.)\b|[~≈∼]", prefix, re.IGNORECASE)
+                suffix_start = match.end() + len(window) - len(nearby) + number_match.end()
+                magnitude, suffix = (
+                    _currency_magnitude(markdown, suffix_start) if marker is None else (None, "")
                 )
                 values[metric].append(
-                    _MetricValue(parsed, number_match.group(1), marker, approximate)
+                    _MetricValue(
+                        parsed, number_match.group(1), marker,
+                        bool(_APPROXIMATION_RE.search(prefix)), magnitude, suffix, series_only,
+                    )
                 )
     return values
 
@@ -608,18 +666,91 @@ def _table_series_values(markdown: str) -> dict[str, list[_MetricValue]]:
             for position, metric in columns.items():
                 if position >= len(cells):
                     continue
-                match = _NUMBER_RE.search(cells[position])
+                cell = cells[position]
+                match = _NUMBER_RE.search(cell)
                 if match is None:
                     continue
                 parsed = _parse_number(match.group(1))
                 if parsed is None:
                     continue
-                parsed = _apply_detached_sign(parsed, cells[position][: match.start()])
-                found[metric].append(_MetricValue(parsed, match.group(1), None, False))
+                prefix = cell[: match.start()]
+                parsed = _apply_detached_sign(parsed, prefix)
+                marker_match = _MARKER_RE.match(cell, match.end())
+                marker = marker_match.group(1) if marker_match else None
+                magnitude, suffix = (
+                    _currency_magnitude(cell, match.end()) if marker is None else (None, "")
+                )
+                found[metric].append(
+                    _MetricValue(
+                        parsed, match.group(1), marker,
+                        bool(_APPROXIMATION_RE.search(prefix)), magnitude, suffix,
+                    )
+                )
     return found
 
 
-def _crosslabel_findings(markdown: str) -> list[Finding]:
+_SERIES_NAMES = {"ocf": "operating cash flow", "fcf": "simplified FCF"}
+
+
+def _matched_series_point(
+    reading: _MetricValue, points: Sequence[SeriesPoint]
+) -> SeriesPoint | None:
+    """Identify a stated amount at the writer's precision or within 0.5%."""
+    if reading.marker is not None or reading.magnitude is None or reading.approximate or not reading.value:
+        return None
+    amount = reading.value * reading.magnitude
+    if not isfinite(amount):
+        return None
+    decimals = len(reading.display.partition(".")[2])
+    rounding = 0.5 * 10 ** -decimals * reading.magnitude
+    matches = (
+        point for point in points
+        if abs(amount - point.value) <= max(rounding, 0.005 * abs(point.value))
+    )
+    return max(
+        matches,
+        key=lambda point: (-abs(amount - point.value), point.period, point.basis == "quarter"),
+        default=None,
+    )
+
+
+def _series_contradiction(
+    label: str,
+    reading: _MetricValue,
+    other_label: str,
+    match: SeriesPoint,
+    own_series: Sequence[SeriesPoint],
+    explanation: str,
+) -> Finding:
+    period_name = "quarter" if match.basis == "quarter" else "fiscal year"
+    period = f"{period_name} ending {match.period}"
+    signed_display = reading.display
+    if reading.value < 0 and not signed_display.startswith("-"):
+        signed_display = f"-{signed_display}"
+    own_point = next(
+        (point for point in own_series if (point.period, point.basis) == (match.period, match.basis)),
+        None,
+    )
+    own_name = _SERIES_NAMES[label]
+    own_detail = (
+        f"Verified {own_name} for that {period_name}: {own_point.value / 1e6:,.0f}M."
+        if own_point is not None
+        else f"No verified {own_name} figure exists for that {period_name}."
+    )
+    other_name = _SERIES_NAMES[other_label]
+    return Finding(
+        kind="contradiction",
+        summary=(
+            f"{label.upper()} is stated as {signed_display}{reading.suffix}, "
+            f"but that is the verified {other_name} for the {period}"
+        ),
+        detail=f"Verified {other_name}, {period}: {match.value / 1e6:,.0f}M. {own_detail} {explanation}",
+    )
+
+
+def _crosslabel_findings(
+    markdown: str, verified_series: Mapping[str, Sequence[SeriesPoint]] | None = None
+) -> list[Finding]:
     """Flag one number carried under two labels that cannot share a value.
 
     The 2026-08-06 INTC report tabled Q1 correctly — operating cash flow 1.10B,
@@ -634,8 +765,32 @@ def _crosslabel_findings(markdown: str) -> list[Finding]:
     for metric, extra in _table_series_values(markdown).items():
         values.setdefault(metric, []).extend(extra)
     for left, right, explanation in _CROSSLABEL_PAIRS:
-        left_values = [v for v in values.get(left, []) if v.value]
-        right_values = [v for v in values.get(right, []) if v.value]
+        resolved: set[tuple[str, _MetricValue]] = set()
+        if verified_series and verified_series.get(left) and verified_series.get(right):
+            reported: set[tuple[str, SeriesPoint]] = set()
+            for label, other_label in ((left, right), (right, left)):
+                own_series = verified_series[label]
+                other_series = verified_series[other_label]
+                for reading in values[label]:
+                    if _matched_series_point(reading, own_series) is not None:
+                        resolved.add((label, reading))
+                        continue
+                    match = _matched_series_point(reading, other_series)
+                    if match is None:
+                        continue
+                    resolved.add((label, reading))
+                    if (label, match) not in reported:
+                        reported.add((label, match))
+                        findings.append(_series_contradiction(
+                            label, reading, other_label, match, own_series,
+                            explanation.split(". ", 1)[0] + ".",
+                        ))
+        left_values = [
+            v for v in values[left] if v.value and not v.series_only and (left, v) not in resolved
+        ]
+        right_values = [
+            v for v in values[right] if v.value and not v.series_only and (right, v) not in resolved
+        ]
         shared: dict[float, tuple[_MetricValue, _MetricValue]] = {}
         for a in left_values:
             for b in right_values:
@@ -686,7 +841,9 @@ def _strip_existing_warnings(markdown: str) -> str:
 
 
 def lint_report(
-    markdown: str, *, verified: Mapping[str, float] | None = None
+    markdown: str, *,
+    verified: Mapping[str, float] | None = None,
+    verified_series: Mapping[str, Sequence[SeriesPoint]] | None = None,
 ) -> list[Finding]:
     """Return numeric findings without ever allowing linting to fail a report save.
 
@@ -695,17 +852,23 @@ def lint_report(
     name the wrong value; where it is absent — an older run, a metric no
     snapshot covers, a vendor that did not answer — the report remains its own
     only reference and the check falls back to reporting disagreement.
+
+    ``verified_series`` maps each cash-flow label to the snapshot's period
+    amounts. A series can identify a swapped label when a value matches the
+    other label's series and has no match under its own.
     """
     try:
         if not isinstance(markdown, str):
             return []
         if not isinstance(verified, Mapping):
             verified = None
+        if not isinstance(verified_series, Mapping):
+            verified_series = None
         markdown = _strip_existing_warnings(markdown)
         return (
             _division_findings(markdown)
             + _metric_findings(markdown, verified)
-            + _crosslabel_findings(markdown)
+            + _crosslabel_findings(markdown, verified_series)
         )
     except Exception:
         return []

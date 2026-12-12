@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 import pytest
 
 import tradingagents.dataflows.fundamentals_validator as validator
+from tradingagents.dataflows import market_data_validator, point_in_time
+
+
+@pytest.fixture(autouse=True)
+def _snapshot_clock_and_prices(monkeypatch):
+    class FrozenDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 7, 25)
+
+    monkeypatch.setattr(point_in_time, "date", FrozenDate)
+    monkeypatch.setattr(market_data_validator, "get_trade_reference_levels", lambda *_: None)
 
 
 def _fake_snapshot(block: str) -> validator.FundamentalsSnapshot:
@@ -56,7 +70,7 @@ class TestVerifiedFundamentalsSnapshot:
     def test_ratios_arithmetic_and_future_columns(self, monkeypatch):
         fake = _ticker()
         monkeypatch.setattr(validator.yf, "Ticker", lambda symbol: fake)
-        snapshot = validator.build_verified_fundamentals_snapshot("AMD", "2025-12-31", reference_price=450.0)
+        snapshot = validator.build_verified_fundamentals_snapshot("AMD", "2026-04-01", reference_price=450.0)
 
         assert "10.66%  (37 / 346)" in snapshot
         assert "12.51%  (43 / 346)" in snapshot
@@ -69,7 +83,7 @@ class TestVerifiedFundamentalsSnapshot:
         fake.quarterly_balance_sheet = pd.DataFrame()
         fake.income_stmt.loc["Operating Income", pd.Timestamp("2024-12-31")] = -1.0
         monkeypatch.setattr(validator.yf, "Ticker", lambda symbol: fake)
-        snapshot = validator.build_verified_fundamentals_snapshot("AMD", "2025-12-31", reference_price=450.0)
+        snapshot = validator.build_verified_fundamentals_snapshot("AMD", "2026-04-01", reference_price=450.0)
 
         assert "Balance sheet, most recent quarter" not in snapshot
         assert "N/M" in snapshot
@@ -191,7 +205,7 @@ class TestOperatingIncomeCrossCheck:
         fake.income_stmt = pd.DataFrame()
         monkeypatch.setattr(validator.yf, "Ticker", lambda symbol: fake)
         monkeypatch.setattr(validator, "load_ohlcv", lambda s, d: pd.DataFrame())
-        return validator.build_verified_fundamentals_snapshot("INTC", "2026-06-30")
+        return validator.build_verified_fundamentals_snapshot("INTC", "2026-07-25")
 
     def test_excluded_restructuring_is_flagged_with_both_values(self, monkeypatch):
         quarterly = _frame({
@@ -249,7 +263,7 @@ class TestVendorRatioAndSignChecks:
         fake.info = info
         monkeypatch.setattr(validator.yf, "Ticker", lambda symbol: fake)
         monkeypatch.setattr(validator, "load_ohlcv", lambda s, d: pd.DataFrame())
-        return validator.build_verified_fundamentals_snapshot("INTC", "2026-06-30")
+        return validator.build_verified_fundamentals_snapshot("INTC", "2026-07-25")
 
     def _four_quarters(self) -> pd.DataFrame:
         # Revenue and operating income chosen so the two windows differ sharply:
@@ -327,7 +341,7 @@ class TestQuarterlyMarginsAndFcfDefinition:
         fake.income_stmt = pd.DataFrame()
         monkeypatch.setattr(validator.yf, "Ticker", lambda symbol: fake)
         monkeypatch.setattr(validator, "load_ohlcv", lambda s, d: pd.DataFrame())
-        return validator.build_verified_fundamentals_snapshot("INTC", "2026-06-30")
+        return validator.build_verified_fundamentals_snapshot("INTC", "2026-07-25")
 
     def test_quarterly_margins_are_computed_with_their_operands(self, monkeypatch):
         snapshot = self._snapshot(monkeypatch)

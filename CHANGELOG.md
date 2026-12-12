@@ -68,6 +68,25 @@ reasoning in full.
   error or a missing percent sign is not recoverable from the text, and a
   contradiction names one value as wrong. Period-bearing ratios stay out for the
   neighbouring reason — a margin has a period to disagree about first.
+- **A mislabelled cash-flow figure is named.** The snapshot retains the OCF and
+  FCF amounts it prints, per period, and the cross-label check uses them: a
+  figure stated as OCF that is no verified OCF but is a verified FCF is reported
+  as a contradiction naming the period and both real values — *OCF is stated as
+  -2.54B, but that is the verified simplified FCF for the quarter ending
+  2026-03-31*, on the INTC report that shipped exactly that error. Only a positive
+  identification speaks: an amount matching nothing verified (TTM, older years,
+  the company-defined FCF) stays unflagged. The linter now reads the magnitude a
+  figure was written in (`$7.01B`, `$9,697M`, `70.06亿美元`) and compares amounts
+  signed.
+- **SEC EDGAR as a statements vendor.** Opt in with
+  `data_vendors["fundamental_data"] = "sec_edgar,yfinance"` and
+  `SEC_EDGAR_USER_AGENT`. US registrants only. Figures are filtered by the date
+  they were *filed* and taken at the value known then, quarters that exist only
+  as year-to-date differences are labelled as subtractions, and every column
+  names its accession numbers. The default is unchanged: the verified snapshot
+  is still built from Yahoo, whose operating income differs from the filed
+  figure in ten of the periods compared. See
+  [`docs/data-provenance-roadmap.md`](docs/data-provenance-roadmap.md).
 - **Code-revision provenance.** Each report header carries the revision that
   produced it (`Generated: … · code fd0dc45`, or `fd0dc45+local-changes`). The
   revision resolves from the package's own location rather than the working
@@ -162,6 +181,17 @@ reasoning in full.
 
 ### Fixed
 
+- **Historical runs no longer see data that was not public yet.** Yahoo and Alpha
+  Vantage statements were cut off by fiscal period end, so a quarter was visible
+  weeks before it was filed; the company overview and the snapshot's vendor-ratio
+  check returned today's values for any date; StockTwits, Reddit and Polymarket
+  returned today's posts and odds; and FRED returned months not yet released, at
+  revised values. Dates more than five days old now wait out a publication lag,
+  withhold current-only fields and feeds, and request the FRED vintage of that
+  date. The data a live run receives is unchanged. `curr_date` is now required by the three statement
+  tools and the prediction-market tool. **Backtest results produced before this
+  change used leaked inputs**: cached decisions from them are ignored, so those
+  points run again. See [`docs/backtesting.md`](docs/backtesting.md).
 - **Yahoo news window is UTC and end-exclusive.** The upper bound was inclusive,
   so an article stamped exactly midnight after `end_date` leaked into a
   historical run; flat epoch timestamps were parsed in host-local time, making
