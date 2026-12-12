@@ -78,6 +78,15 @@ reasoning in full.
   the company-defined FCF) stays unflagged. The linter now reads the magnitude a
   figure was written in (`$7.01B`, `$9,697M`, `70.06亿美元`) and compares amounts
   signed.
+- **SEC EDGAR as a statements vendor.** Opt in with
+  `data_vendors["fundamental_data"] = "sec_edgar,yfinance"` and
+  `SEC_EDGAR_USER_AGENT`. US registrants only. Figures are filtered by the date
+  they were *filed* and taken at the value known then, quarters that exist only
+  as year-to-date differences are labelled as subtractions, and every column
+  names its accession numbers. The default is unchanged: the verified snapshot
+  is still built from Yahoo, whose operating income differs from the filed
+  figure in ten of the periods compared. See
+  [`docs/data-provenance-roadmap.md`](docs/data-provenance-roadmap.md).
 - **Code-revision provenance.** Each report header carries the revision that
   produced it (`Generated: … · code fd0dc45`, or `fd0dc45+local-changes`). The
   revision resolves from the package's own location rather than the working

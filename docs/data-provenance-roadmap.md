@@ -4,10 +4,11 @@ Mostly a plan, not a record. [`architecture.md`](architecture.md) describes what
 runs today; this describes three pieces of work, why they are ordered the way
 they are, and — for each — what it can honestly deliver versus what it cannot.
 
-**Stage 1 has since landed, 1a and 1b both.** It is kept here in full rather
-than deleted, because the reasoning behind its boundaries is what the later
-stages inherit, and because each half records what the plan predicted wrongly.
-Everything from stage 2 on is still unbuilt.
+**Stage 1 has since landed, 1a and 1b both, and so has stage 2's fetch layer.**
+They are kept here in full rather than deleted, because the reasoning behind
+their boundaries is what the later stages inherit, and because each records what
+the plan predicted wrongly. Using the filings to adjudicate the vendor, and all
+of stage 3, are still unbuilt.
 
 The three gates now catch a wrong number in a finished report by comparing the
 report against the run's own market snapshot. The work below extends that
@@ -222,11 +223,63 @@ Three existing contracts constrain how it lands:
    the existing vendors, so the one-sided cross-check stays as the fallback and
    is upgraded to two-sided only where a filing is actually available.
 
-This is also the only route to the gap `87634ce` documented and could not close:
-a company-defined free cash flow exists, comes from the filings, is unavailable
-from this vendor, and can carry the opposite sign — Intel's +4,450M simplified
-against −8,419M as the company reports it. Today that gap is disclosed. With
-filings in reach it can be resolved.
+### The fetch layer *(landed)*
+
+`dataflows/sec_edgar.py` serves the three statement tools when `sec_edgar` is in
+the `fundamental_data` chain. It is off by default. `resolve_filed_statement`
+returns the same data as records rather than CSV, for the check below to consume.
+
+Compared with Yahoo across INTC, AMD, AAPL, NVDA and JPM, 306 of 316 overlapping
+figures agree, subtracted quarters included. **All ten that do not are operating
+income**, and the gap is not rounding:
+
+| INTC period | As filed | Vendor |
+|---|---:|---:|
+| 2026 Q2 | 1,796M | 1,966M |
+| 2026 Q1 | **−3,136M** | **+934M** |
+| FY2025 | −2,214M | −23M |
+| FY2024 | −11,678M | −4,708M |
+
+What the plan got wrong, or did not see:
+
+**The company-defined free cash flow is not reachable this way.** This section
+used to say the gap `87634ce` documented — Intel's +4,450M simplified against
+−8,419M as the company reports it — could be resolved with filings in reach. It
+cannot. A non-GAAP measure is not XBRL-tagged: no Intel fact carries that value,
+and no free-cash-flow concept exists among them. It lives in press-release prose,
+and reading it out of there is the kind of guess the gates exist to avoid. The
+gap stays disclosed.
+
+**Most standalone quarters are not filed.** 10-Q cash flows are year-to-date and
+a 10-K gives only the year, so Q2, Q3 and every Q4 are subtractions, printed with
+the spans subtracted. The shorter span must be the value known when the longer
+was filed: Intel restated Q1 2021 cash flow three months before it restated H1,
+and mixing the two vintages gives a Q2 nobody reported. EPS is never subtracted,
+because the share count moves, so Q4 EPS stays blank.
+
+**Filed is not the same as right.** Intel's 2024 Q2 10-Q tags its H1 2023
+comparatives with H1 2022 dates, so the API holds two H1 2022 operating incomes
+and nothing in the data says which is the slip. The filing-date cutoff keeps the
+later one out of runs dated before it; it does not make it correct.
+
+**The other vendors still filter on the period end.** Contract 1 holds for EDGAR
+only. `filter_financials_by_date` (Yahoo, and the verified snapshot built on it)
+and Alpha Vantage's `_filter_reports_by_date` both compare the fiscal period end
+with the analysis date, so a backtest dated early July sees a quarter filed on 24
+July. Neither payload carries a filing date to filter on. Fixing that is separate
+work, and it bears on every backtest that reads fundamentals.
+
+**Until the check below exists, enabling EDGAR creates a visible disagreement.**
+The verified snapshot is still built from Yahoo, and agents are told the snapshot
+stands when sources conflict. For operating income that rule currently favours the
+weaker source. This is the main reason the default has not changed.
+
+### Adjudicating the vendor
+
+Still to build: the operating-income cross-check compares against the filed value
+wherever one exists, and the snapshot states the filed figure. Match periods with
+a tolerance — Yahoo labels Intel's quarter 2026-06-30 and the filing says
+2026-06-27.
 
 ## Stage 3 — Keep the source text a relayed figure came from
 
@@ -263,8 +316,8 @@ sources are retained and can be tried against real cases, not before.
 |---|---|---|---|---|
 | 1 | `FundamentalFacts`; scalar metrics reach adjudication | — | Medium | **Landed** |
 | 2 | Series interface; cross-label names the wrong column | 1 | Medium | **Landed** |
-| 3 | `dataflows/sec_edgar.py`; look-ahead by filing date; vendor chain | — | Large | Next |
-| 4 | Two-sided operating-income check; as-filed FCF | 2, 3 | Medium | |
+| 3 | `dataflows/sec_edgar.py`; look-ahead by filing date; vendor chain | — | Large | **Landed** |
+| 4 | Two-sided operating-income check; filed figures in the snapshot | 2, 3 | Medium | Next |
 | 5 | News source retention and figure traceability | — | Medium | |
 
 1 and 3 are independent — the EDGAR fetch layer does not need the structured

@@ -149,6 +149,8 @@ export OPENROUTER_API_KEY=...      # OpenRouter
 export ALPHA_VANTAGE_API_KEY=...   # Alpha Vantage
 ```
 
+US financial statements can come straight from SEC filings instead of a data vendor: set `SEC_EDGAR_USER_AGENT` to your own name and contact email (the SEC asks automated clients to identify themselves; there is no key), and set `data_vendors["fundamental_data"]` to `"sec_edgar,yfinance"`. Statements are then filtered by filing date and cite the accession number they came from. Keep `yfinance` in the chain: it serves non-US tickers and the overview metrics filings do not contain.
+
 For Azure OpenAI, copy `.env.enterprise.example` to `.env.enterprise` and fill in your credentials.
 
 For AWS Bedrock, install the extra with `pip install ".[bedrock]"`, set `llm_provider: "bedrock"`, configure AWS credentials (environment variables, `~/.aws/credentials`, or an IAM role) and `AWS_DEFAULT_REGION`, and use a Bedrock model ID, e.g. `us.anthropic.claude-opus-4-8-v1:0`.

@@ -99,6 +99,14 @@ that point for everyone, not just for the strategy that happened to fail on it.
 window has not closed has no realized return; including it would silently drop
 the most recent — and often most volatile — points.
 
+**Fundamentals can still leak a few weeks.** Yahoo and Alpha Vantage statements
+are filtered by fiscal period end, not by the date they were filed, so a decision
+dated between the two sees a quarter nobody had yet: Intel's June 2026 quarter
+was filed on 24 July. `sec_edgar` filters its statements by filing date, but the
+verified fundamentals snapshot is built from Yahoo whichever vendor is configured,
+so switching the statement tools does not remove the leak. Treat results on dates
+shortly after a quarter end accordingly.
+
 ## The knowledge-cutoff problem
 
 This is the one that invalidates most LLM backtests, and the harness cannot fix
