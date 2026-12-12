@@ -6,11 +6,13 @@ responses mislabeled as rate limits and silently treated as transient), and
 string, not a dict).
 """
 import json
+from datetime import date
 
 import pytest
 
 import tradingagents.dataflows.alpha_vantage_common as av
 import tradingagents.dataflows.alpha_vantage_fundamentals as avf
+from tradingagents.dataflows import point_in_time
 
 
 class _FakeResponse:
@@ -76,8 +78,9 @@ _FUNDAMENTALS_JSON = json.dumps({
 def test_fundamentals_look_ahead_filter_runs_on_json_string(monkeypatch):
     # #1115: the payload arrives as a JSON *string*; the old dict-only guard let
     # future-dated fiscal periods leak into historical runs.
+    monkeypatch.setattr(point_in_time, "date", _FrozenDate)
     monkeypatch.setattr(avf, "_make_api_request", lambda fn, params: _FUNDAMENTALS_JSON)
-    out = avf.get_balance_sheet("AAPL", curr_date="2024-01-01")
+    out = avf.get_balance_sheet("AAPL", curr_date="2024-04-01")
     assert isinstance(out, str)  # callers still receive a str
     parsed = json.loads(out)
     assert [r["fiscalDateEnding"] for r in parsed["annualReports"]] == ["2023-12-31"]
@@ -91,6 +94,13 @@ def test_fundamentals_no_curr_date_passes_through(monkeypatch):
 
 
 @pytest.mark.unit
-def test_fundamentals_non_json_body_unchanged(monkeypatch):
+def test_live_fundamentals_non_json_body_unchanged(monkeypatch):
+    monkeypatch.setattr(point_in_time, "date", _FrozenDate)
     monkeypatch.setattr(avf, "_make_api_request", lambda fn, params: "not-json")
-    assert avf.get_cashflow("AAPL", curr_date="2024-01-01") == "not-json"
+    assert avf.get_cashflow("AAPL", curr_date="2024-07-01") == "not-json"
+
+
+class _FrozenDate(date):
+    @classmethod
+    def today(cls):
+        return cls(2024, 7, 1)

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 import requests
 
 from .errors import VendorNotConfiguredError
+from .point_in_time import is_historical
 
 logger = logging.getLogger(__name__)
 
@@ -143,8 +144,8 @@ def get_macro_data(
     Args:
         indicator: A friendly alias (e.g. "cpi", "unemployment", "10y_treasury")
             or a raw FRED series ID (e.g. "CPIAUCSL", "DGS10").
-        curr_date: End of the window (yyyy-mm-dd); no later observations are
-            returned, so a past date never leaks future data.
+        curr_date: End of the window (yyyy-mm-dd). Historical dates use the
+            vintage available on that day so releases and revisions stay dated.
         look_back_days: Trailing window length; ``None`` uses DEFAULT_LOOKBACK_DAYS.
 
     Returns:
@@ -177,15 +178,18 @@ def get_macro_data(
     frequency = info.get("frequency", "")
     seasonal = info.get("seasonal_adjustment_short", "")
 
-    observations = _request(
-        "series/observations",
-        {
-            "series_id": series_id,
-            "observation_start": start_date,
-            "observation_end": curr_date,
-            "sort_order": "asc",
-        },
-    ).get("observations", [])
+    params = {
+        "series_id": series_id,
+        "observation_start": start_date,
+        "observation_end": curr_date,
+        "sort_order": "asc",
+    }
+    historical = is_historical(curr_date)
+    if historical:
+        # Observation dates can precede release dates and values can be revised.
+        # For live requests FRED may reject a local date ahead of US Central.
+        params.update(realtime_start=curr_date, realtime_end=curr_date)
+    observations = _request("series/observations", params).get("observations", [])
 
     # FRED encodes a missing observation as ".".
     points = [
@@ -201,6 +205,8 @@ def get_macro_data(
         f"{f' ({seasonal})' if seasonal else ''}\n"
         f"- Window: {start_date} to {curr_date}\n"
     )
+    if historical:
+        header += f"- Values as published on {curr_date}\n"
 
     if not points:
         return header + (

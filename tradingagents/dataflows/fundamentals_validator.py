@@ -23,8 +23,10 @@ from tradingagents.dataflows.fundamental_units import (
     pct_change,
     safe_ratio,
 )
+from tradingagents.dataflows.point_in_time import is_historical
 from tradingagents.dataflows.stockstats_utils import (
     filter_financials_by_date,
+    fiscal_year_end_months,
     load_ohlcv,
     yf_retry,
 )
@@ -117,8 +119,7 @@ def _row(df: pd.DataFrame, *candidates: str) -> pd.Series | None:
     return None
 
 
-def _statement(ticker: yf.Ticker, name: str, curr_date: str) -> pd.DataFrame:
-    """Read one statement safely and always remove future filing columns."""
+def _statement(ticker: yf.Ticker, name: str) -> pd.DataFrame:
     try:
         # Property access is rate-limited too; a retry here avoids a partial
         # snapshot when Yahoo returns HTTP 429 while loading one statement.
@@ -127,7 +128,19 @@ def _statement(ticker: yf.Ticker, name: str, curr_date: str) -> pd.DataFrame:
         data = pd.DataFrame()
     if not isinstance(data, pd.DataFrame):
         data = pd.DataFrame()
-    return filter_financials_by_date(data, curr_date)
+    return data
+
+
+def _statement_pair(
+    ticker: yf.Ticker, name: str, symbol: str, curr_date: str,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    annual = _statement(ticker, name)
+    quarterly = _statement(ticker, f"quarterly_{name}")
+    months = fiscal_year_end_months(annual) if is_historical(curr_date) else set()
+    return (
+        filter_financials_by_date(annual, curr_date, symbol=symbol, annual=True, fiscal_year_end_months=months),
+        filter_financials_by_date(quarterly, curr_date, symbol=symbol, annual=False, fiscal_year_end_months=months),
+    )
 
 
 def _periods(*series: pd.Series | None, limit: int = 4) -> list[pd.Timestamp]:
@@ -931,7 +944,6 @@ def _append_valuation_section(lines: list[str], price: float | None, annual_eps:
         ]
 
 
-@functools.lru_cache(maxsize=64)
 def resolve_fundamentals_snapshot(symbol: str, curr_date: str) -> FundamentalsSnapshot:
     """The block and its figures, or an explicit unavailable notice and none.
 
@@ -951,12 +963,28 @@ def resolve_fundamentals_snapshot(symbol: str, curr_date: str) -> FundamentalsSn
     figure falls back to the weaker self-consistency check downstream; a
     fabricated one would be adjudicated against.
     """
+    try:
+        historical = is_historical(curr_date)
+    except ValueError:
+        return FundamentalsSnapshot(_UNAVAILABLE_NOTICE, FundamentalFacts())
+    return _resolve_fundamentals_snapshot(symbol, curr_date, historical)
+
+
+@functools.lru_cache(maxsize=64)
+def _resolve_fundamentals_snapshot(
+    symbol: str, curr_date: str, _historical: bool,
+) -> FundamentalsSnapshot:
+    # Key on the window so a long-running process cannot replay a live snapshot
+    # after its analysis date has become historical.
     if not symbol or not curr_date:
         return FundamentalsSnapshot(_UNAVAILABLE_NOTICE, FundamentalFacts())
     try:
         return build_verified_fundamentals(symbol, curr_date)
     except Exception:  # noqa: BLE001 — a missing snapshot must not block the run
         return FundamentalsSnapshot(_UNAVAILABLE_NOTICE, FundamentalFacts())
+
+
+resolve_fundamentals_snapshot.cache_clear = _resolve_fundamentals_snapshot.cache_clear
 
 
 def render_fundamentals_snapshot_block(symbol: str, curr_date: str) -> str:
@@ -990,28 +1018,28 @@ def build_verified_fundamentals(
     """Render date-safe statement facts and deterministic fundamental ratios."""
     canonical = normalize_symbol(symbol)
     ticker = yf.Ticker(canonical)
-    annual_income = _statement(ticker, "income_stmt", curr_date)
-    quarterly_income = _statement(ticker, "quarterly_income_stmt", curr_date)
-    annual_balance = _statement(ticker, "balance_sheet", curr_date)
-    quarterly_balance = _statement(ticker, "quarterly_balance_sheet", curr_date)
-    annual_cashflow = _statement(ticker, "cashflow", curr_date)
-    quarterly_cashflow = _statement(ticker, "quarterly_cashflow", curr_date)
+    annual_income, quarterly_income = _statement_pair(ticker, "income_stmt", canonical, curr_date)
+    annual_balance, quarterly_balance = _statement_pair(ticker, "balance_sheet", canonical, curr_date)
+    annual_cashflow, quarterly_cashflow = _statement_pair(ticker, "cashflow", canonical, curr_date)
     statements: Iterable[pd.DataFrame] = (annual_income, quarterly_income, annual_balance, quarterly_balance, annual_cashflow, quarterly_cashflow)
     if not any(not statement.empty and len(statement.columns) for statement in statements):
         raise ValueError(f"No usable statement data available for {symbol}.")
 
+    historical = is_historical(curr_date)
     lines = [
         f"## Verified fundamentals snapshot for {symbol.upper()}",
         "",
         f"- Requested analysis date: {curr_date}",
-        "- Statement columns dated after the requested date are excluded.",
+        ("- Statement columns whose inferred publication date is after the requested date are excluded."
+         if historical else "- Statement columns dated after the requested date are excluded."),
         "- Every ratio below is computed in Python from the line items shown. The arithmetic is printed so it can be checked.",
     ]
     currency = _financial_currency(ticker)
     annual_eps = _append_income_sections(lines, annual_income, currency)
     _append_quarterly_income_sections(lines, quarterly_income, currency)
     _append_operating_income_crosscheck(lines, quarterly_income, annual_income, currency)
-    _append_vendor_ratio_crosscheck(lines, _vendor_info(ticker), quarterly_income)
+    if not historical:
+        _append_vendor_ratio_crosscheck(lines, _vendor_info(ticker), quarterly_income)
     _append_sign_label_check(lines, quarterly_income, currency)
     balance_ratios = _append_balance_section(lines, quarterly_balance, currency)
     cash_flow_series = _append_cash_flow_section(lines, annual_cashflow, quarterly_cashflow, currency)

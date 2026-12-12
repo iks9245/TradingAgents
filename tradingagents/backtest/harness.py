@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BENCHMARK = "SPY"
 
+# Bump when data availability rules change enough to invalidate earned ratings.
+DATA_RULES_VERSION = 2
+
 
 @dataclass
 class BacktestResult:
@@ -62,6 +65,7 @@ class DecisionCache:
 
     def _load(self) -> None:
         skipped = 0
+        outdated = 0
         with open(self._path, encoding="utf-8") as handle:
             for line in handle:
                 line = line.strip()
@@ -69,11 +73,23 @@ class DecisionCache:
                     continue
                 try:
                     record = json.loads(line)
+                    if not isinstance(record, dict):
+                        skipped += 1
+                        continue
+                    if record.get("data_rules") != DATA_RULES_VERSION:
+                        outdated += 1
+                        continue
                     self._entries[(record["strategy"], record["key"])] = record["rating"]
                 except (json.JSONDecodeError, KeyError, TypeError):
                     skipped += 1
         if skipped:
             logger.warning("Skipped %d unreadable line(s) in %s", skipped, self._path)
+        if outdated:
+            logger.warning(
+                "Ignored %d cached decision(s) in %s with missing or different data rules "
+                "(expected version %d). Earlier inputs may have included look-ahead data.",
+                outdated, self._path, DATA_RULES_VERSION,
+            )
         logger.info("Loaded %d cached decision(s) from %s", len(self._entries), self._path)
 
     def get(self, strategy: str, point: EvalPoint) -> str | None:
@@ -90,6 +106,7 @@ class DecisionCache:
             "ticker": point.ticker,
             "date": point.date,
             "rating": rating,
+            "data_rules": DATA_RULES_VERSION,
         }
         with open(self._path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")

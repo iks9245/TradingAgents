@@ -99,13 +99,35 @@ that point for everyone, not just for the strategy that happened to fail on it.
 window has not closed has no realized return; including it would silently drop
 the most recent — and often most volatile — points.
 
-**Fundamentals can still leak a few weeks.** Yahoo and Alpha Vantage statements
-are filtered by fiscal period end, not by the date they were filed, so a decision
-dated between the two sees a quarter nobody had yet: Intel's June 2026 quarter
-was filed on 24 July. `sec_edgar` filters its statements by filing date, but the
-verified fundamentals snapshot is built from Yahoo whichever vendor is configured,
-so switching the statement tools does not remove the leak. Treat results on dates
-shortly after a quarter end accordingly.
+**A past date sees only what was public then.** A run counts as historical once
+its date is more than five days old. Nearer dates are treated as live, because
+yesterday's session date is ordinary live use. A backtest can only reach that
+window if its holding period is shorter than five days. For historical dates:
+
+| Source | Rule |
+|---|---|
+| Yahoo and Alpha Vantage statements, verified snapshot | A period appears 50 days after it ends, 90 if it closes the fiscal year. Outside the US, 90 and 120 |
+| SEC EDGAR statements | The actual filing date |
+| Company overview | Name, sector, industry and currency only; every other field is today's value |
+| FRED | The vintage published on that date, so neither an unreleased month nor a later revision shows |
+| StockTwits, Reddit, Polymarket | Not queried: they serve only current posts and odds |
+
+The statement lags are inferred, because neither vendor supplies a filing date.
+They err late on purpose: checked against SEC filing dates for INTC, AMD, AAPL,
+NVDA and JPM, no period appeared early, but a quarter typically appears about 20
+days after it was really filed and an annual report about 59. `sec_edgar` closes
+that gap for the statement tools, though not for the verified snapshot, which is
+built from Yahoo. A company that files unusually late can still appear early.
+
+Three limits remain. Yahoo and Alpha Vantage show an old period's *current*
+figures, including later restatements. Historical runs have no social or
+prediction-market signal at all, so they measure a pipeline with fewer inputs
+than a live one. And prices are adjusted for later splits and dividends.
+
+**Decisions cached under the old rules are ignored.** Ratings earned before these
+rules existed were made with leaked inputs, so `--cache` skips them with a warning
+and re-runs those points, which costs model calls. The file is left as it was.
+Reports already produced from such ratings should not be relied on.
 
 ## The knowledge-cutoff problem
 

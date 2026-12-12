@@ -262,12 +262,13 @@ comparatives with H1 2022 dates, so the API holds two H1 2022 operating incomes
 and nothing in the data says which is the slip. The filing-date cutoff keeps the
 later one out of runs dated before it; it does not make it correct.
 
-**The other vendors still filter on the period end.** Contract 1 holds for EDGAR
-only. `filter_financials_by_date` (Yahoo, and the verified snapshot built on it)
-and Alpha Vantage's `_filter_reports_by_date` both compare the fiscal period end
-with the analysis date, so a backtest dated early July sees a quarter filed on 24
-July. Neither payload carries a filing date to filter on. Fixing that is separate
-work, and it bears on every backtest that reads fundamentals.
+**The other vendors infer the filing date.** Yahoo and Alpha Vantage carry no
+filing date, and Yahoo's separate filing list has gaps (Intel's July 2026 10-Q is
+missing from it), so for historical runs they wait a fixed lag after the period
+end instead. Contract 1 therefore holds exactly for EDGAR and conservatively for
+the others. The rules are in `dataflows/point_in_time.py` and their cost is in
+[`backtesting.md`](backtesting.md). Using filing dates in the snapshot too would
+remove the lag for US issuers.
 
 **Until the check below exists, enabling EDGAR creates a visible disagreement.**
 The verified snapshot is still built from Yahoo, and agents are told the snapshot

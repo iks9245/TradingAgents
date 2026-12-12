@@ -12,6 +12,7 @@ def get_prediction_markets(
         "Event topic/keyword, e.g. 'Fed rate cut', 'recession 2026', "
         "'US election', or a sector/company event.",
     ],
+    curr_date: Annotated[str, "current date you are trading at, yyyy-mm-dd"],
     limit: Annotated[int | None, "Max markets to return; omit for a default of 6"] = None,
 ) -> str:
     """
@@ -23,9 +24,10 @@ def get_prediction_markets(
 
     Args:
         topic (str): Event keyword(s) to search
+        curr_date (str): Current date you are trading at, yyyy-mm-dd
         limit (int): Max markets to return; omit for a default of 6
 
     Returns:
         str: A formatted markdown report of matching prediction markets
     """
-    return route_to_vendor("get_prediction_markets", topic, limit)
+    return route_to_vendor("get_prediction_markets", topic, limit, curr_date)

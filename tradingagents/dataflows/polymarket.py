@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 
 import requests
 
+from .point_in_time import is_historical
+
 logger = logging.getLogger(__name__)
 
 GAMMA_BASE = "https://gamma-api.polymarket.com"
@@ -65,7 +67,9 @@ def _is_forward_looking(market: dict, now: datetime) -> bool:
     )
 
 
-def get_prediction_markets(topic: str, limit: int | None = None) -> str:
+def get_prediction_markets(
+    topic: str, limit: int | None = None, curr_date: str | None = None,
+) -> str:
     """Return live prediction-market probabilities for an event topic.
 
     Args:
@@ -73,12 +77,16 @@ def get_prediction_markets(topic: str, limit: int | None = None) -> str:
             "US election", or a sector/company event.
         limit: Max markets to return (ranked by traded volume); ``None`` uses
             DEFAULT_LIMIT.
+        curr_date: Analysis date in YYYY-MM-DD format.
 
     Returns:
         A markdown report of the most-traded open markets matching the topic,
         each with its implied probability, traded volume, resolution date, and
         recent (1-week) move.
     """
+    if is_historical(curr_date):
+        return f"Polymarket only serves live odds. No prediction-market signal is available as of {curr_date}."
+
     if limit is None:
         limit = DEFAULT_LIMIT
 

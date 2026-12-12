@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from tradingagents.backtest.grid import EvalPoint, build_grid
-from tradingagents.backtest.harness import Backtest, DecisionCache
+from tradingagents.backtest.harness import DATA_RULES_VERSION, Backtest, DecisionCache
 from tradingagents.backtest.prices import PriceCache
 from tradingagents.backtest.report import render_report, render_summary
 from tradingagents.backtest.strategies import (
@@ -113,7 +113,10 @@ def test_partial_cache_resumes_only_the_missing_points(tmp_path, grid, prices):
 def test_corrupt_cache_line_is_skipped_not_fatal(tmp_path, grid, prices):
     """A crash mid-write must not make already-earned decisions unreadable."""
     cache_path = tmp_path / "decisions.jsonl"
-    good = {"strategy": "counting", "key": grid.points[0].key, "rating": "Sell"}
+    good = {
+        "strategy": "counting", "key": grid.points[0].key, "rating": "Sell",
+        "data_rules": DATA_RULES_VERSION,
+    }
     cache_path.write_text(json.dumps(good) + "\n" + '{"strategy": "counting", "key"', encoding="utf-8")
 
     loaded = DecisionCache(cache_path)

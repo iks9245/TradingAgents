@@ -181,6 +181,17 @@ reasoning in full.
 
 ### Fixed
 
+- **Historical runs no longer see data that was not public yet.** Yahoo and Alpha
+  Vantage statements were cut off by fiscal period end, so a quarter was visible
+  weeks before it was filed; the company overview and the snapshot's vendor-ratio
+  check returned today's values for any date; StockTwits, Reddit and Polymarket
+  returned today's posts and odds; and FRED returned months not yet released, at
+  revised values. Dates more than five days old now wait out a publication lag,
+  withhold current-only fields and feeds, and request the FRED vintage of that
+  date. The data a live run receives is unchanged. `curr_date` is now required by the three statement
+  tools and the prediction-market tool. **Backtest results produced before this
+  change used leaked inputs**: cached decisions from them are ignored, so those
+  points run again. See [`docs/backtesting.md`](docs/backtesting.md).
 - **Yahoo news window is UTC and end-exclusive.** The upper bound was inclusive,
   so an article stamped exactly midnight after `end_date` leaked into a
   historical run; flat epoch timestamps were parsed in host-local time, making
