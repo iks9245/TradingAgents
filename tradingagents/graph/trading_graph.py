@@ -452,6 +452,7 @@ class TradingAgentsGraph:
             verified_market_block=evidence.market,
             verified_fundamentals_block=evidence.fundamentals,
             verified_fundamentals_figures=evidence.figures,
+            verified_fundamentals_series=evidence.series,
         )
         args = self.propagator.get_graph_args()
 

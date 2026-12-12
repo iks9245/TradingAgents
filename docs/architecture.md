@@ -403,6 +403,36 @@ returns them instead of formatting them away.
 A run whose snapshot was unavailable contributes no figures at all, which leaves
 the spread check in place rather than adjudicating against a zero.
 
+#### Cash flow is identified, not adjudicated
+
+`ocf` and `fcf` carry one value per period, so a report listing five quarters is
+stating five facts, and the spread check has never applied to them. The snapshot
+now retains the points it prints — the annual table's fiscal years and the
+labelled quarterly lines — as `SeriesPoint(period, basis, value)` in currency
+units, carried on the state as plain dicts because the state is checkpointed.
+
+A prose figure rarely says which period it means, so the series cannot check a
+reading the way a scalar can. It answers a narrower question: is this amount one
+of the verified values of its own label, or of the other one?
+
+```text
+OCF of -$2.54B   no verified OCF is -2.54B; the 2026-03-31 quarterly FCF is
+                 → [contradiction] naming the FCF, the quarter, and that
+                   quarter's real OCF of 1,096M
+FCF (TTM) 4.87B  matches nothing verified → silence, not a finding
+```
+
+Only a positive identification speaks. A cash-flow figure matching nothing is
+not flagged — TTM sums, older years and the company-defined FCF are legitimate
+and absent from the snapshot — so a cash-flow figure that is wrong but matches
+no other column still passes. Three rules keep the identification honest: the
+amount comes from the magnitude the writer used (`$9,697M`, `70.06亿美元`), and a
+figure with none is skipped; amounts are compared **signed**, because INTC's
++2,546M OCF and −2,540M FCF are 0.24% apart in magnitude; and a reading that
+matches its own label's series is faithful even if it also matches the other's.
+Where an identification resolves a value, the older "appears as both" warning for
+it is dropped, for the same reason adjudication replaces the spread check.
+
 #### A ratio has two honest forms
 
 `debt_to_equity` cannot be adjudicated the way a price level can, because one
@@ -528,6 +558,8 @@ rule is added:
 | A market figure must match the verified snapshot | Yes | The block is on the state; compare and name the wrong value |
 | A marked ratio must match the verified snapshot | Yes | The marker gives the convention; scale and compare |
 | A *bare* ratio must match the verified snapshot | **No** | Which convention it is written in is not recoverable |
+| A cash-flow figure carries the right label | Yes, when it matches | The series holds both labels' amounts; a match under the other label names it |
+| A cash-flow figure is correct | **No** | Its period is not recoverable from prose, so an unmatched amount proves nothing |
 | Vendor operating income matches its line items | Yes | Recompute from the vendor's own figures |
 | A figure's scope may not be widened | **No** | No source text to diff against |
 | An unverified number may not become a fact | Partly | The marker is detectable; "used as support" is not |

@@ -1294,6 +1294,7 @@ def run_analysis(
             verified_market_block=evidence.market,
             verified_fundamentals_block=evidence.fundamentals,
             verified_fundamentals_figures=evidence.figures,
+            verified_fundamentals_series=evidence.series,
         )
         # Pass callbacks to graph config for tool execution tracking
         # (LLM tracking is handled separately via LLM constructor)

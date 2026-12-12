@@ -68,6 +68,16 @@ reasoning in full.
   error or a missing percent sign is not recoverable from the text, and a
   contradiction names one value as wrong. Period-bearing ratios stay out for the
   neighbouring reason — a margin has a period to disagree about first.
+- **A mislabelled cash-flow figure is named.** The snapshot retains the OCF and
+  FCF amounts it prints, per period, and the cross-label check uses them: a
+  figure stated as OCF that is no verified OCF but is a verified FCF is reported
+  as a contradiction naming the period and both real values — *OCF is stated as
+  -2.54B, but that is the verified simplified FCF for the quarter ending
+  2026-03-31*, on the INTC report that shipped exactly that error. Only a positive
+  identification speaks: an amount matching nothing verified (TTM, older years,
+  the company-defined FCF) stays unflagged. The linter now reads the magnitude a
+  figure was written in (`$7.01B`, `$9,697M`, `70.06亿美元`) and compares amounts
+  signed.
 - **Code-revision provenance.** Each report header carries the revision that
   produced it (`Generated: … · code fd0dc45`, or `fd0dc45+local-changes`). The
   revision resolves from the package's own location rather than the working

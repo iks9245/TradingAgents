@@ -29,6 +29,7 @@ from tradingagents.dataflows.stockstats_utils import (
     yf_retry,
 )
 from tradingagents.dataflows.symbol_utils import normalize_symbol
+from tradingagents.report_lint import SeriesPoint
 
 # Which retained field answers which of ``report_lint``'s metric names. The
 # market snapshot could be adjudicated against because one shared table drives
@@ -40,6 +41,7 @@ _FACT_METRICS: tuple[tuple[str, str], ...] = (
     ("debt_to_equity", "debt_to_equity"),
     ("current_ratio", "current_ratio"),
 )
+_SERIES_FACT_METRICS: tuple[tuple[str, str], ...] = (("ocf", "ocf"), ("fcf", "fcf"))
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,8 @@ class FundamentalFacts:
 
     debt_to_equity: float | None = None
     current_ratio: float | None = None
+    ocf: tuple[SeriesPoint, ...] = ()
+    fcf: tuple[SeriesPoint, ...] = ()
 
     def verified_figures(self) -> dict[str, float]:
         """The retained figures, keyed by the metric names ``report_lint`` uses."""
@@ -65,6 +69,14 @@ class FundamentalFacts:
             metric: value
             for metric, field_name in _FACT_METRICS
             if (value := getattr(self, field_name)) is not None
+        }
+
+    def verified_series(self) -> dict[str, tuple[SeriesPoint, ...]]:
+        """The retained cash-flow points, omitting series with no readings."""
+        return {
+            metric: points
+            for metric, field_name in _SERIES_FACT_METRICS
+            if (points := getattr(self, field_name))
         }
 
 
@@ -731,7 +743,16 @@ def _append_balance_section(
     return {key: value for key, value in retained.items() if value is not None}
 
 
-def _append_cash_flow_section(lines: list[str], annual: pd.DataFrame, quarterly: pd.DataFrame, currency: str) -> None:
+def _append_cash_flow_section(
+    lines: list[str], annual: pd.DataFrame, quarterly: pd.DataFrame, currency: str
+) -> dict[str, tuple[SeriesPoint, ...]]:
+    series: dict[str, list[SeriesPoint]] = {"ocf": [], "fcf": []}
+
+    def retain(period: pd.Timestamp, basis: str, ocf: float | None, fcf: float | None) -> None:
+        for metric, value in (("ocf", ocf), ("fcf", fcf)):
+            if value is not None:
+                series[metric].append(SeriesPoint(f"{period:%Y-%m-%d}", basis, value))
+
     annual_ocf = _row(annual, "Operating Cash Flow", "Total Cash From Operating Activities")
     annual_capex = _row(annual, "Capital Expenditure", "Capital Expenditures")
     annual_fcf = _row(annual, "Free Cash Flow")
@@ -742,6 +763,7 @@ def _append_cash_flow_section(lines: list[str], annual: pd.DataFrame, quarterly:
                   "|---|---:|---:|---:|---:|---:|---:|"]
         for index, period in enumerate(periods):
             ocf, capex, fcf = _value(annual_ocf, period), _value(annual_capex, period), _value(annual_fcf, period)
+            retain(period, "annual", ocf, fcf)
             capex_spend = None if capex is None else abs(capex)
             if index + 1 < len(periods):
                 older = periods[index + 1]
@@ -787,6 +809,7 @@ def _append_cash_flow_section(lines: list[str], annual: pd.DataFrame, quarterly:
         ocf, capex, fcf = _value(q_ocf, period), _value(q_capex, period), _value(q_fcf, period)
         if ocf is None and fcf is None:
             continue
+        retain(period, "quarter", ocf, fcf)
         capex_spend = None if capex is None else abs(capex)
         labelled.append(
             f"- {period:%Y-%m-%d}: OCF {_millions(ocf)} | capex {_millions(capex_spend)} "
@@ -809,6 +832,10 @@ def _append_cash_flow_section(lines: list[str], annual: pd.DataFrame, quarterly:
     if periods or quarter_periods:
         lines += ["", "> Capex and free-cash-flow growth rates differ between the annual and quarterly views. State which one you are quoting, with the period. Do not describe a +83.5% quarterly change as \"doubled\"."]
         lines += ["", _FCF_DEFINITION_NOTE]
+    return {
+        metric: tuple(sorted(points, key=lambda point: (point.period, point.basis == "quarter"), reverse=True))
+        for metric, points in series.items()
+    }
 
 
 def _append_price_statistics_section(lines: list[str], symbol: str, curr_date: str, currency: str) -> None:
@@ -987,7 +1014,7 @@ def build_verified_fundamentals(
     _append_vendor_ratio_crosscheck(lines, _vendor_info(ticker), quarterly_income)
     _append_sign_label_check(lines, quarterly_income, currency)
     balance_ratios = _append_balance_section(lines, quarterly_balance, currency)
-    _append_cash_flow_section(lines, annual_cashflow, quarterly_cashflow, currency)
+    cash_flow_series = _append_cash_flow_section(lines, annual_cashflow, quarterly_cashflow, currency)
     _append_price_statistics_section(lines, symbol, curr_date, currency)
     price = reference_price if reference_price is not None else _latest_close(symbol, curr_date)
     _append_valuation_section(lines, price, annual_eps, quarterly_income, currency)
@@ -995,4 +1022,4 @@ def build_verified_fundamentals(
         "",
         "Use this snapshot as the source of truth for every fundamental ratio, growth rate, and valuation multiple. Quote these figures; do not recompute them and do not carry a ratio from any other tool output, news summary, or social-media post into this report as fact. If another source states a figure that conflicts with this snapshot, report the conflict and name both sources rather than reconciling them. Every percentage you cite must name its period and its basis.",
     ]
-    return FundamentalsSnapshot("\n".join(lines), FundamentalFacts(**balance_ratios))
+    return FundamentalsSnapshot("\n".join(lines), FundamentalFacts(**balance_ratios, **cash_flow_series))
